@@ -2,7 +2,7 @@
 
 Encrypted communication channel for IR/DFIR team coordination in compromised network environments.
 
-When the network is hostile — active C2, hostile admin, compromised jump host — you can't trust plaintext between responders, between your team and the client's IT, or between your endpoint and your reporting channel. EBEC gives you a server-blind, time-rotated encrypted channel that requires no PKI, no key exchange protocol, and no shared infrastructure beyond NTP.
+When the network is hostile (active C2, hostile admin, compromised jump host) you can't trust plaintext between responders, between your team and the client's IT, or between your endpoint and your reporting channel. EBEC gives you a server-blind, time-rotated encrypted channel that requires no PKI, no key exchange protocol, and no shared infrastructure beyond NTP.
 
 ## Who this is for
 
