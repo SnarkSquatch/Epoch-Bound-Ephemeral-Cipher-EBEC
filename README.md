@@ -1,140 +1,135 @@
 # EBEC — Epoch-Bound Ephemeral Cipher
 
-Encrypted communication channel for IR/DFIR team coordination in compromised network environments.
+Encrypted communication channel for IR/DFIR team coordination in compromised or untrusted network environments.
 
-When the network is hostile (active C2, hostile admin, compromised jump host) you can't trust plaintext between responders, between your team and the client's IT, or between your endpoint and your reporting channel. EBEC gives you a server-blind, time-rotated encrypted channel that requires no PKI, no pre-shared keys, and no shared infrastructure beyond NTP.
+When a network is hostile (active C2, untrusted jump host, or questionable local relay), you cannot rely on plaintext between responders, between incident teams and client IT, or over an unverified relay. EBEC provides a server-blind, epoch-rotated encrypted channel that requires no PKI, no pre-shared keys, and no shared infrastructure beyond synchronized time (NTP).
 
-Who this is for
+> **Project Status:** Prototype / protocol library for lab and engineering demonstration. Not yet independently audited or hardened for production incident response deployments.
 
-- IR responders coordinating in a network they don't control
-- DFIR teams operating alongside (or against) a hostile insider
-- Incident commanders who need a comms channel that leaves no key material on the wire or on the server
-- Anyone who needs encrypted peer-to-peer messaging where the relay is untrusted
+## Who This Is For
 
-Key exchange
+- IR responders coordinating across a network they do not control
+- DFIR teams operating in high-risk or contested environments
+- Incident commanders who want a channel where the relay sees no key material or plaintext
+- Engineers testing ephemeral key exchange and epoch-rotated AEAD messaging
 
-Both parties generate ephemeral X25519 keypairs and exchange public keys over any channel (even the compromised one). A shared secret is derived via ECDH, then expanded through a domain-separated HKDF-SHA256 chain into a 32-byte root secret, a 16-byte session ID, and a 6-byte Short Authentication String (SAS). The SAS is verified out-of-band (in person, via a separate channel) to confirm both parties derived the same session and no MITM occurred. Each keypair is single-use; reusing an instance raises an error.
+## Key Exchange
 
-How it works
+Both parties generate ephemeral X25519 keypairs and exchange public keys over any available channel. A shared secret is derived via ECDH and expanded through a domain-separated HKDF-SHA256 chain into:
 
-From the KEX output, a new AES-256 key is derived every epoch (60 seconds) using HKDF-SHA256, where the salt is SHA256(session_id + direction_byte + epoch_uint64) and the info string is "ebec-epoch-aead-v1". Each direction (initiator→responder, responder→initiator) derives an independent key, so a captured key for one direction cannot decrypt the other.
+- A 32-byte `root_secret`
+- A 16-byte `session_id`
+- A 6-byte (12-hex-character) Short Authentication String (`sas`)
 
-Messages are encrypted with AES-256-GCM using the current epoch's derived key. The full 28-byte packet header is bound as AAD to the GCM tag, so any modification to the header invalidates the ciphertext.
+The SAS must be verified out-of-band (in person, by phone, or over a separate trusted channel) to confirm both parties derived the same session and detect MITM key substitution. Each `EphemeralKeyExchange` instance is single-use; reusing it raises an error.
 
-The server (relay) sees only ciphertext, the binary header, and timing. It never sees the root secret, the derived keys, or the plaintext. It cannot decrypt past epochs even if it records all traffic.
+## How It Works
 
-Security properties
+From the KEX output, a new AES-256 key is derived every epoch (`60` seconds by default) using HKDF-SHA256:
 
-- Confidentiality: AES-256-GCM, fresh key per epoch
-- Forward secrecy (post-compromise): Epoch rotation — a captured epoch key only decrypts that epoch's traffic
-- Integrity / anti-tampering: GCM auth tag + AAD binding of the full 28-byte header (magic, version, direction, session_id, timestamp)
-- Replay defense: Bounded in-memory replay cache (10,000 entries) with 5-minute age expiration and 30-second future-skew tolerance
-- Server-blind: Server relays opaque bytes; no key material ever transits or resides on the server
-- No PKI / no CAs: Root secret derived from ephemeral X25519 ECDH; session verified via out-of-band SAS
-- Direction-separated keys: Each direction derives an independent key; a captured key for one direction cannot decrypt the other (reflection defense)
-- Session binding: 16-byte authenticated session ID in the header prevents cross-session packet injection
-- Single-use keypair: Each X25519 keypair can only derive one session; reuse raises an error
-- Reflection and weak-secret defense: Self-reflection (peer key == local key) and low-order point (all-zero shared secret) attacks are rejected during KEX
-- Transcript binding: Both public keys are length-prefixed and SHA-256 hashed into the HKDF salt, preventing MITM key-swap attacks
+- **Salt:** `SHA256(session_id + direction_byte + epoch_uint64)`
+- **Info string:** `"ebec-epoch-aead-v1"`
 
-Constraints (read before deploying)
+Each direction (`initiator -> responder` and `responder -> initiator`) derives an independent key, so a key for one direction cannot decrypt traffic in the opposite direction.
 
-- NTP dependency. If clocks drift beyond MAX_FUTURE_SKEW (30s), packets are rejected. Ensure both endpoints have synchronized time.
-- Root secret is derived from ECDH. If the KEX channel is MITM'd and the SAS is not verified out-of-band, the attacker can substitute their own keypair. SAS verification is mandatory.
-- SAS is 48 bits (12 hex characters). Sufficient for visual/typed verification between cooperating parties. Not resistant to an active attacker who can observe one party's verification attempt and brute-force in real time.
-- Replay cache is in-memory. A process restart clears the cache. Pre-restart replays are valid again. For long-running deployments, persist the cache or accept the risk.
-- Max payload size is 1 MiB per packet.
-- Not a replacement for TLS to your own infrastructure. Use EBEC when the network itself is untrusted. For normal operations, TLS is simpler and battle-tested.
+Messages are encrypted with **AES-256-GCM**, and the full **28-byte packet header** is bound as Additional Authenticated Data (AAD) to the GCM authentication tag. Any modification to the header or ciphertext causes decryption to fail.
 
-Usage
+The relay/server sees only ciphertext, the binary header, and packet timing—never the `root_secret`, derived epoch keys, or plaintext.
 
-    from ebec import EphemeralCryptoEngine, EphemeralKeyExchange
+## Security Properties & Design Choices
 
-    # --- Key Exchange ---
-    # Each party creates their own KEX instance
-    kex_a = EphemeralKeyExchange(role="initiator")
-    kex_b = EphemeralKeyExchange(role="responder")
+- **Confidentiality:** AES-256-GCM with per-epoch derived keys
+- **Epoch key rotation:** Keys rotate every 60 seconds from the session `root_secret`, isolating compromise to a single epoch window (note: this is epoch key rotation from a static session root rather than full ratcheted post-compromise forward secrecy)
+- **Integrity & anti-tampering:** GCM auth tag with the full 28-byte header bound as AAD
+- **Replay defense:** Bounded in-memory replay cache (`10,000` entries) with `300s` max age and `30s` future clock-skew tolerance
+- **Server-blind transport:** Relay handles opaque bytes only; no keys or plaintext traverse or sit on the relay
+- **No PKI / no CAs:** Ephemeral X25519 ECDH paired with out-of-band SAS verification
+- **Direction separation:** Independent keys per direction prevent reflection of sent packets back as received traffic
+- **Session binding:** Authenticated 16-byte `session_id` in the header prevents cross-session packet injection
+- **Single-use keypairs:** Each KEX instance derives at most one session
+- **KEX sanity & transcript checks:** Rejects self-reflection (`peer_pub == local_pub`) and all-zero shared secrets, and binds length-prefixed public keys + `"EBEC-KEX-v1"` into the HKDF salt via its SHA-256 digest
 
-    # Exchange public keys over any channel
-    pub_a = kex_a.get_public_bytes()
-    pub_b = kex_b.get_public_bytes()
+## Constraints (Read Before Deploying)
 
-    # Both parties derive the session
-    result_a = kex_a.derive_session(pub_b)
-    result_b = kex_b.derive_session(pub_a)
+- **Clock synchronization required:** Packets outside `MAX_FUTURE_SKEW` (`30s`) or older than `MAX_PACKET_AGE` (`300s`) are rejected. Both endpoints need accurate time (e.g., NTP).
+- **Mandatory out-of-band SAS check:** Without verifying the SAS over a separate channel, an active MITM on the key-exchange channel can substitute keys.
+- **SAS strength limits:** A 48-bit (12-hex) SAS is practical for human comparison between cooperating peers, not a defense against a real-time online brute-force attacker observing verification attempts.
+- **In-memory replay state:** Restarting the process clears the replay cache, allowing previously seen packets within the time window to be replayed unless replay state is persisted externally.
+- **Payload cap:** Maximum plaintext size per packet is `1 MiB` (`1,048,576` bytes).
+- **Not a general TLS replacement:** Use EBEC when the transport/network is untrusted and you need ad-hoc peer sessions; use standard TLS for normal infrastructure traffic.
 
-    # Verify SAS out-of-band (in person, phone, separate channel)
-    assert result_a.sas == result_b.sas
+## Usage
 
-    # --- Encrypt / Decrypt ---
-    engine_a = EphemeralCryptoEngine(
-        session_id=result_a.session_id,
-        root_secret=result_a.root_secret,
-        direction=EphemeralCryptoEngine.DIRECTION_INITIATOR_TO_RESPONDER,
-    )
+The snippet below shows a key exchange and a one-way message (`A -> B`). Because each engine instance tracks its own outbound `direction` and expects the opposite direction on incoming packets, `engine_b` is initialized with `role="responder"` to receive traffic sent by `role="initiator"`.
 
-    engine_b = EphemeralCryptoEngine(
-        session_id=result_b.session_id,
-        root_secret=result_b.root_secret,
-        direction=EphemeralCryptoEngine.DIRECTION_RESPONDER_TO_INITIATOR,
-    )
+```python
+from engine import EphemeralCryptoEngine
+from kex import EphemeralKeyExchange
 
-    # A sends to B
-    packet = engine_a.encrypt("compromised host at 10.0.2.47, pulling memory now")
+# 1. Key Exchange
+kex_a = EphemeralKeyExchange(role="initiator")
+kex_b = EphemeralKeyExchange(role="responder")
 
-    # B receives from A
-    timestamp, plaintext = engine_b.decrypt(packet)
+pub_a = kex_a.get_public_bytes()
+pub_b = kex_b.get_public_bytes()
 
-Both engines can send and receive. The relay (if any) never sees the secret or the plaintext.
+result_a = kex_a.derive_session(pub_b)
+result_b = kex_b.derive_session(pub_a)
 
-Configuration
+# 2. Verify SAS out-of-band before trusting the session
+assert result_a.sas == result_b.sas
 
-- EPOCH_SECONDS (60): Key rotation interval
-- MAX_FUTURE_SKEW (30): Reject packets with timestamps more than this far in the future
-- MAX_PACKET_AGE (300): Reject packets older than this (seconds)
-- MAX_REPLAY_CACHE (10000): Max entries in the bounded replay cache
-- MAX_PAYLOAD_SIZE (1048576): Max plaintext size per packet (1 MiB)
-- SAS_LENGTH_BYTES (6): SAS output length in bytes (12 hex chars)
+# 3. Encrypt (A -> B) and Decrypt (B <- A)
+engine_a = EphemeralCryptoEngine.from_kex_result(result_a, role="initiator")
+engine_b = EphemeralCryptoEngine.from_kex_result(result_b, role="responder")
 
-Wire format
+packet = engine_a.encrypt("compromised host at 10.0.2.47, pulling memory now")
+timestamp, plaintext = engine_b.decrypt(packet)
 
-    +--------+--------+-----------+--------------+-----------+--------+------------------+
-    | Magic  | Version| Direction | Session ID   | Timestamp | Nonce  | Ciphertext + Tag |
-    | 2B     | 1B     | 1B        | 16B          | 8B        | 12B    | variable         |
-    +--------+--------+-----------+--------------+-----------+--------+------------------+
-
-Total header: 28 bytes. The entire header is bound as AAD to the GCM tag. Any modification to the header invalidates the ciphertext.
-
-The packet is transmitted as URL-safe Base64.
-
-KEX transcript format
-
-    +------------------+------------------+------------------+
-    | len + "EBEC-KEX-v1" | len + initiator_pub (32B) | len + responder_pub (32B) |
-    +------------------+------------------+------------------+
-
-Each field is big-endian uint32 length-prefixed. The full transcript is SHA-256 hashed and used as the HKDF salt for master secret derivation.
-
-Dependencies
-
-- Python 3.9+
-- cryptography (for X25519, AES-GCM, HKDF)
-- No other runtime dependencies
-
-License
-
-GNU General Public License v3.0
 ```
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
 
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU General Public License for more details.
+## Configuration Defaults
 
-You should have received a copy of the GNU General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
+* `EPOCH_SECONDS`: `60` (key rotation interval in seconds)
+* `MAX_FUTURE_SKEW`: `30` (max allowed clock skew into the future, in seconds)
+* `MAX_PACKET_AGE`: `300` (max allowed packet age, in seconds)
+* `MAX_REPLAY_CACHE`: `10000` (max entries in the in-memory replay cache)
+* `MAX_PAYLOAD_SIZE`: `1048576` (max plaintext size per packet, 1 MiB)
+* `SAS_LENGTH_BYTES`: `6` (SAS length in bytes; 12 hex characters)
+
+## Wire & Transcript Formats
+
+### Packet Wire Format (28-Byte Header + Payload, URL-Safe Base64)
+
+```text
++---------+---------+-----------+------------+-----------+---------+--------------------+
+| Magic   | Version | Direction | Session ID | Timestamp | Nonce   | Ciphertext + Tag   |
+| 2B      | 1B      | 1B        | 16B        | 8B        | 12B     | variable (<=1 MiB) |
++---------+---------+-----------+------------+-----------+---------+--------------------+
+
+```
+
+The entire 28-byte header is passed as AAD to AES-256-GCM.
+
+### KEX Transcript Format
+
+```text
++-----------------------+---------------------------+---------------------------+
+| len + "EBEC-KEX-v1"   | len + initiator_pub (32B) | len + responder_pub (32B) |
++-----------------------+---------------------------+---------------------------+
+
+```
+
+Each segment is prefixed with a big-endian `uint32` length. The SHA-256 digest of the transcript serves as the HKDF salt for master secret derivation.
+
+## Requirements & Testing
+
+* **Python:** 3.9+
+* **Dependency:** `cryptography` only (no other runtime dependencies)
+* **Tests:** Unit tests are not yet committed in the repository; planned via `pytest` or `unittest`.
+
+## License
+
+GNU General Public License v3.0. See `LICENSE` for full terms.
+
 ```
