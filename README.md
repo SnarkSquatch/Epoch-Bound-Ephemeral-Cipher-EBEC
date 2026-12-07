@@ -126,7 +126,7 @@ Each segment is prefixed with a big-endian `uint32` length. The SHA-256 digest o
 
 * **Python:** 3.9+
 * **Dependency:** `cryptography` only (no other runtime dependencies)
-* **Tests:** Unit tests are not yet committed in the repository; planned via `pytest` or `unittest`.
+* **Tests:** A `unittest` suite is included in `test_ebec.py` (not yet run in a full test environment) and can be executed locally with `python -m unittest -v test_ebec.py`.
 
 ## License
 
