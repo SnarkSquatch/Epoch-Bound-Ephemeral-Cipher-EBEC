@@ -133,3 +133,4 @@ Each segment is prefixed with a big-endian `uint32` length. The SHA-256 digest o
 GNU General Public License v3.0. See `LICENSE` for full terms.
 
 ```
+[LICENSE}(https://github.com/SnarkSquatch/Epoch-Bound-Ephemeral-Cipher-EBEC/blob/main/LICENSE)
