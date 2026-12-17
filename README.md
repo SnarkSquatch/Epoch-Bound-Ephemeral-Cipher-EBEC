@@ -155,5 +155,3 @@ Each segment is prefixed with a bigendian `uint32` length. The SHA256 digest of 
 ## License
 
 GNU General Public License v3.0. See [LICENSE](https://github.com/SnarkSquatch/Epoch-Bound-Ephemeral-Cipher-EBEC/blob/main/LICENSE) for full terms.
-
-```
