@@ -2,6 +2,15 @@
 
 Encrypted communication channel for IR/DFIR team coordination in compromised or untrusted network environments.
 
+## Current Status
+- **`main`**: Baseline EBEC core and configurable P2P mode (e.g., dedicated port/monitoring workflows).
+- **`gophers-prototype`**: Early scaffolding for a TLS-wrapped GopherS lobby/phonebook on port `7070` (`GophersLobbyServer.cs` and `LobbyPhonebookClient.cs`) using placeholder IPs and active-presence logic.
+
+## Design Notes
+- **Active presence:** Screen names are required on connect and only appear while actively online.
+- **Session defaults:** Handoff blocks default to `MaxBytes: 0` so long conversations aren't cut off by byte limits, with manual SAS verification available when needed.
+- **Work in progress:** Lobby/handoff code is in early prototyping with placeholder addresses and test TLS settings.
+
 When a network is hostile (active C2, untrusted jump host, or questionable local relay), you cannot rely on plaintext between responders, between incident teams and client IT, or over an unverified relay. EBEC provides a server blind, epoch rotated encrypted channel that requires no PKI, no preshared keys, and no shared infrastructure beyond synchronized time (NTP).
 
 > **To Do:**
