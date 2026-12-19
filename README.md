@@ -70,7 +70,7 @@ Alongside the core `kex.py` and `engine.py` modules, `aim_v8.py` provides a Tkin
 
 - **Identity & TOFU pinning:** Generates a persistent Ed25519 identity keypair on first run and prompts to pin new peer identity keys via Trust On First Use (TOFU) alongside the session SAS, rejecting future identity key mismatches.
 - **Transcript authentication:** Signs `b"EBEC-KEX-v1-ID|" + canonical_transcript` with the local Ed25519 private key and verifies the peer's signature before establishing the session.
-- **Local state files:** Stores persistent identity material in `ebec_identity.json` and pinned contact/session metadata in `ebec_contacts.json` next to the script or frozen `.exe` (keep both ignored in Git).
+- **Local state files:** Stores persistent identity material in `ebec_identity.json` and pinned contact/session metadata in `ebec_contacts.json` next to the script or frozen `.exe`.
 
 ## Constraints (Read Before Deploying)
 
